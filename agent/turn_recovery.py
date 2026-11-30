@@ -1528,19 +1528,27 @@ def compute_error_backoff(
 
 
 def free_tier_cooldown_ends_turn(agent: Any, api_error: Exception, base_url: Any) -> bool:
-    """True when an attended session on the free model meets a cooldown longer than a person
-    sits through. The free tier's pause is service-wide: a 600 s retry met a second 429 while its
-    1069 s window ran, so the caller ends the attempt cycle now (fallback, or the reset time and
-    the sign-in / model doors). Every other provider, and every unattended run (cron, messaging,
-    ``hermes chat -q``), waits out its ``Retry-After``: a paid bucket reopens on time, and
-    ``fallback.min_switch_reset_seconds`` relies on that wait."""
-    from agent.retry_utils import LIVE_RETRY_WAIT_CAP_S, provider_retry_after_seconds
-    from agent.session_source import is_attended
-    from hermes_cli.anon_auth import on_free_model
-    if not (on_free_model(agent, base_url) and is_attended(agent)):
+    """Skip a provider whose rate-limit reset exceeds fallback.cooldown_skip_seconds (default 300s).
+    Applies to ALL providers and session types. 0 disables. When True, the caller ends the current
+    retry cycle for this provider and advances to fallback immediately (retry_count = max_retries).
+
+    Never short-circuit while fallback providers remain in the chain: a long free-tier cooldown must
+    not kill the turn mid-walk. Always complete the per-provider retry budget (``api_max_retries``)
+    before advancing to the next fallback, so every configured provider gets its chance (#pending_tool_result).
+    """
+    # If any fallback provider remains, never end the retry cycle early on cooldown alone.
+    if getattr(agent, "_fallback_chain", None) and agent._fallback_index < len(agent._fallback_chain):
+        return False
+    from agent.retry_utils import provider_retry_after_seconds
+    try:
+        from hermes_cli.config import load_config
+        threshold = float((load_config() or {}).get("fallback", {}).get("cooldown_skip_seconds") or 300)
+    except Exception:
+        threshold = 300.0
+    if threshold <= 0:
         return False
     cooldown = provider_retry_after_seconds(api_error)
-    return cooldown is not None and cooldown > LIVE_RETRY_WAIT_CAP_S
+    return cooldown is not None and cooldown > threshold
 
 
 def validate_response_shape(agent: Any, response: Any) -> tuple[bool, list[str]]:
@@ -1682,7 +1690,7 @@ _OVERFLOW_REASONS = frozenset({
 _RATE_LIMIT_REASONS = frozenset({
     FailoverReason.rate_limit, FailoverReason.billing, FailoverReason.upstream_rate_limit,
 })
-_TRANSPORT_FAILURE_REASONS = frozenset({FailoverReason.timeout, FailoverReason.overloaded})
+_TRANSPORT_FAILURE_REASONS = frozenset({FailoverReason.timeout, FailoverReason.overloaded, FailoverReason.server_error})
 
 
 _LONG_CONTEXT_TIER_CAP = 200000

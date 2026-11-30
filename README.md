@@ -16,6 +16,23 @@
   <a href="README.es.md"><img src="https://img.shields.io/badge/Lang-Español-orange?style=for-the-badge" alt="Español"></a>
 </p>
 
+## Vansh's custom fork notes (`vansh-custom-changes`)
+
+This branch is intentionally pinned to the older upstream commit `3b42157858` and is **not** rebased or refreshed from `origin`. Everything custom lives in the single commit below these notes; none of these changes are in upstream `main`.
+
+| Area | What changed | Why |
+|------|--------------|-----|
+| Fallback chain | Added `_fallback_pass_count`; the configured fallback chain is walked **twice** before it is declared exhausted, and the counter is reset on primary restore, provider swap and error recovery. | The 10+ provider free-tier chain was being abandoned after one pass, ending turns while healthy providers were still available. |
+| Cooldown / retries | `fallback.cooldown_skip_seconds` (default 300s) now skips long resets for **all** providers and session types, and never ends a turn early while fallbacks remain. `Retry-After` cap 600s → 60s; `api_max_retries` default 3 → 2. | Long cooldowns caused stuck / abruptly stopped turns. Policy: wait at most 60s, then move to the next provider. |
+| Restart cap | Rebuilt-message restarts capped at `max(chain_len * 2, max_retries)` (default 50 when no chain), instead of `max_retries`. | Every configured provider gets a chance, but a runaway loop cannot hold the turn lease forever. |
+| Error classification | `server_error` added to transport failures so 5xx falls back after retries; Antigravity Bridge "Argument list too long" (Errno 7) classified as `format_error`. | 5xx should fail over; the Antigravity CLI limit is local and unrecoverable, so retrying/falling back is wasted work. |
+| Compression | Default and setup compression threshold 0.50 → 0.80. | Keep more live context before summarising; long agent sessions were losing working state too early. |
+| KiloCode provider | Explicit `base_url_override = https://api.kilo.ai/api/gateway`. | Keeps that fallback provider working without depending on a drifting env/base-URL default. |
+| Shared skill library | `tools/skill_usage.py` recognises a `skills.create_dir` that is also in `skills.external_dirs`; curator archive/restore now moves such skills into that shared library's `.archive` and restores them back there. | In the multi-profile setup shared skills were treated as read-only and dashboard Archive failed; this keeps archiving shared across profiles. |
+| Safety tests | Added `tests/agent/test_fallback_updater_safety.py`; updated the fallback exhaustion test for two passes. | Guards `hermes-fallback-fix`: no `git reset --hard`, custom commits and uncommitted work preserved, flock + git/Hermes update lock checks, isolated worktree imports. |
+
+History: this work originally landed on `fallback-fix` as "fallback walk — 2nd pass, >5min cooldown skip, retries=2", "Loop/stuck session fixes", and "remove Onomeo-specific handling". Onomeo-specific quota/attribution code was later dropped because that provider is no longer configured; the final consolidated state is the commit below.
+
 **The self-improving AI agent built by [Nous Research](https://nousresearch.com).** It's the only agent with a built-in learning loop — it creates skills from experience, improves them during use, nudges itself to persist knowledge, searches its own past conversations, and builds a deepening model of who you are across sessions. Run it on a $5 VPS, a GPU cluster, or serverless infrastructure that costs nearly nothing when idle. It's not tied to your laptop — talk to it from Telegram while it works on a cloud VM.
 
 Use any model you want — [Nous Portal](https://portal.nousresearch.com), OpenRouter, OpenAI, your own endpoint, and [many others](https://hermes-agent.nousresearch.com/docs/integrations/providers). Switch with `hermes model` — no code changes, no lock-in.

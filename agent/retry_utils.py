@@ -177,9 +177,9 @@ def zai_coding_overload_retry_ceiling(short_attempts: int = _ZAI_CODING_OVERLOAD
 # A wait longer than this is one a person feels: a non-rate-limit Retry-After this long is announced
 # when it starts, and on the Nous free tier an attended session ends the turn instead of sitting through it.
 LIVE_RETRY_WAIT_CAP_S = 60.0
-# Anthropic Tier 1 input-token buckets reset in ~171s, so a 120s cap re-tripped the limit; 600s
-# covers realistic provider windows while still rejecting pathological values (#26293).
-RETRY_AFTER_CAP_S = 600.0
+# User policy: never wait longer than 60s on a provider-declared cooldown, even if the provider
+# names a longer window — wait 60s, then skip to the next provider.
+RETRY_AFTER_CAP_S = 60.0
 
 
 def provider_retry_after_seconds(error: Any) -> Optional[float]:

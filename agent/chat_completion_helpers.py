@@ -1907,8 +1907,9 @@ def _fallback_chain_exhausted(agent, reason: FailoverReason | None) -> bool:
 
 def _candidate_pool_exhausted(agent, fb_provider: str, fb_model: str) -> bool:
     """True when every credential the candidate would use sits in an exhaustion cooldown longer
-    than the retry loop's longest wait (the 600s Retry-After cap): switching to it only fails the
+    than the retry loop's longest wait (the 60s Retry-After cap): switching to it only fails the
     turn the same way the primary just did (#89401). A short throttle still gets its chance."""
+    from agent.retry_utils import RETRY_AFTER_CAP_S
     pool = getattr(agent, "_credential_pool", None)
     if pool is None or (getattr(pool, "provider", "") or "").strip().lower() != fb_provider:
         try:
@@ -1919,7 +1920,7 @@ def _candidate_pool_exhausted(agent, fb_provider: str, fb_model: str) -> bool:
     if pool is None or not pool.has_credentials() or pool.has_available(model=fb_model):
         return False
     until = pool.next_available_at(model=fb_model)
-    return until is None or until - time.time() > 600
+    return until is None or until - time.time() > RETRY_AFTER_CAP_S
 
 
 def _should_skip_fallback_candidate(agent, fb: dict, fb_key: tuple, fb_provider: str, fb_model: str, unavailable: set) -> bool:
@@ -2043,6 +2044,11 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
     cooldown_seconds = _arm_rate_limit_cooldown(agent, reason, reset_at=reset_at)
     while True:
         if agent._fallback_index >= len(agent._fallback_chain):
+            _passes = getattr(agent, "_fallback_pass_count", 0)
+            if _passes < 1 and agent._fallback_chain:
+                agent._fallback_pass_count = _passes + 1
+                agent._fallback_index = 0
+                continue
             return _fallback_chain_exhausted(agent, reason)
         fb = agent._fallback_chain[agent._fallback_index]
         agent._fallback_index += 1

@@ -419,10 +419,10 @@ def _apply_default_agent_settings(config: dict):
     # a stale .env entry silently shadowing it caused the 60-vs-500 bug, so drop it.
     remove_env_value("HERMES_MAX_ITERATIONS")
     config.setdefault("compression", {})["enabled"] = True
-    config["compression"]["threshold"] = 0.50
+    config["compression"]["threshold"] = 0.80
     save_config(config)
     print_success("Applied recommended defaults:")
-    _info("  Max iterations: 150", "  Compression threshold: 0.50",
+    _info("  Max iterations: 150", "  Compression threshold: 0.80",
           "  Run `hermes setup agent` later to customize.")
 
 

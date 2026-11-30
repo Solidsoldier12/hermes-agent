@@ -56,6 +56,28 @@ def _archive_dir() -> Path:
     return _skills_dir() / ".archive"
 
 
+def _shared_library_dir() -> Optional[Path]:
+    """The cross-profile skill library: ``skills.create_dir`` that is ALSO mounted via
+    ``skills.external_dirs``. Skills there are shared by every profile, so archiving one
+    must move it inside that library (not into a single profile's private archive)."""
+    try:
+        from agent.skill_utils import get_external_skills_dirs, get_skill_create_dir
+        create = get_skill_create_dir()
+        if create is None:
+            return None
+        return create if create in get_external_skills_dirs() else None
+    except Exception:
+        return None
+
+
+def _archive_roots() -> list[Path]:
+    roots = [_archive_dir()]
+    shared = _shared_library_dir()
+    if shared is not None:
+        roots.append(shared / ".archive")
+    return roots
+
+
 def _flock(fd, lock: bool) -> None:
     if fcntl:
         return fcntl.flock(fd, fcntl.LOCK_EX if lock else fcntl.LOCK_UN)
@@ -238,9 +260,12 @@ def list_agent_created_skill_names() -> list[str]:
 
 
 def list_archived_skill_names() -> list[str]:
-    """Skills in ``.archive/`` — flat layout (``archive_skill`` flattens), so dir name == skill name."""
-    root = _archive_dir()
-    return sorted({p.name for p in root.iterdir() if p.is_dir()}) if root.exists() else []
+    """Skills in any ``.archive/`` (profile-local and shared library) — flat layout, dir name == skill name."""
+    names: set[str] = set()
+    for root in _archive_roots():
+        if root.exists():
+            names.update(p.name for p in root.iterdir() if p.is_dir())
+    return sorted(names)
 
 
 def read_skill_name(skill_md: Path, fallback: str) -> str:
@@ -642,22 +667,30 @@ def _relocate(src: Path, dest: Path, skill_name: str, action: str, **capture_kwa
 def archive_skill(skill_name: str) -> tuple[bool, str]:
     """Move a curator-eligible skill dir to ``.archive/`` (flattened; timestamp suffix on collision). Never hub;
     bundled built-ins only with ``curator.prune_builtins`` (and then suppressed from re-seeding)."""
+    shared = _shared_library_dir()
     skill_dir = _find_skill_dir(skill_name)
-    if skill_dir is None and _find_external_skill_dir(skill_name) is not None:
-        return False, _external_read_only_message(skill_name)
-    if not is_curation_eligible(skill_name, skill_dir):
-        if is_protected_builtin(skill_name):
-            return False, f"skill '{skill_name}' is a protected built-in; it backs load-bearing UX and is never archived or consolidated"
-        if is_hub_installed(skill_name):
-            return False, f"skill '{skill_name}' is hub-installed; never archive"
-        return False, f"skill '{skill_name}' is a bundled built-in; enable curator.prune_builtins to allow pruning it"
+    in_shared_library = False
+    if skill_dir is None:
+        found = _find_external_skill_dir(skill_name)
+        if found is not None and shared is not None and found.is_relative_to(shared):
+            skill_dir, in_shared_library = found, True
+        elif found is not None:
+            return False, _external_read_only_message(skill_name)
     if skill_dir is None:
         return False, f"skill '{skill_name}' not found"
-    if is_external_skill_path(skill_dir):
-        return False, _external_read_only_message(skill_name)
+    if not in_shared_library:
+        if not is_curation_eligible(skill_name, skill_dir):
+            if is_protected_builtin(skill_name):
+                return False, f"skill '{skill_name}' is a protected built-in; it backs load-bearing UX and is never archived or consolidated"
+            if is_hub_installed(skill_name):
+                return False, f"skill '{skill_name}' is hub-installed; never archive"
+            return False, f"skill '{skill_name}' is a bundled built-in; enable curator.prune_builtins to allow pruning it"
+        if is_external_skill_path(skill_dir):
+            return False, _external_read_only_message(skill_name)
     # Flatten under the skill NAME, not the directory name: `mlops/training/accelerate` is the skill
     # `huggingface-accelerate`, and restore/list/purge all key on the name.
-    dest = _archive_dir() / skill_name
+    dest_root = (shared / ".archive") if (in_shared_library and shared is not None) else _archive_dir()
+    dest = dest_root / skill_name
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -676,22 +709,30 @@ def restore_skill(skill_name: str) -> tuple[bool, str]:
         return False, f"skill '{skill_name}' is now hub-installed; restore would shadow the upstream version"
     if is_bundled(skill_name) and not _prune_builtins_enabled():
         return False, f"skill '{skill_name}' is now bundled; restore would shadow the upstream version"
-    archive_root = _archive_dir()
-    if not archive_root.exists():
+    shared = _shared_library_dir()
+    roots = [r for r in _archive_roots() if r.exists()]
+    if not roots:
         return False, "no archive directory"
     # Exact name first (recursive: older archives left nested layouts), then the timestamped duplicate. Only
     # "<skill>-YYYYMMDDHHMMSS" counts — a bare startswith("<skill>-") would let restoring "git" steal "git-helpers".
-    dirs = [p for p in archive_root.rglob("*") if p.is_dir()]
+    # Search the shared-library archive too, and restore back into that library so cross-profile sharing survives.
     prefix = f"{skill_name}-"
-    # Older archives were flattened under the DIRECTORY name (`accelerate` for `huggingface-accelerate`),
-    # so fall back to the frontmatter name before giving up.
-    candidates = [p for p in dirs if p.name == skill_name] or sorted(
-        (p for p in dirs if p.name.startswith(prefix) and len(p.name) - len(prefix) == 14
-         and p.name[len(prefix):].isdigit()), reverse=True) or [
-        p for p in dirs if (p / "SKILL.md").is_file() and read_skill_name(p / "SKILL.md", fallback=p.name) == skill_name]
+    candidates: list[Path] = []
+    from_shared = False
+    for archive_root in roots:
+        dirs = [p for p in archive_root.rglob("*") if p.is_dir()]
+        found = [p for p in dirs if p.name == skill_name] or sorted(
+            (p for p in dirs if p.name.startswith(prefix) and len(p.name) - len(prefix) == 14
+             and p.name[len(prefix):].isdigit()), reverse=True) or [
+            p for p in dirs if (p / "SKILL.md").is_file() and read_skill_name(p / "SKILL.md", fallback=p.name) == skill_name]
+        if found:
+            candidates = found
+            from_shared = shared is not None and archive_root == shared / ".archive"
+            break
     if not candidates:
         return False, f"skill '{skill_name}' not found in archive"
-    if (dest := _skills_dir() / skill_name).exists():
+    dest_root = shared if (from_shared and shared is not None) else _skills_dir()
+    if (dest := dest_root / skill_name).exists():
         return False, f"destination already exists: {dest}"
     return _relocate(candidates[0], dest, skill_name, "restore")
 

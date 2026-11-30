@@ -70,9 +70,11 @@ class TestExhaustionArmsCooldown:
                 return_value=(_mock_client(), "resolved"),
             ),
         ):
-            assert agent._try_activate_fallback() is True   # -> entry 0
-            assert agent._try_activate_fallback() is True   # -> entry 1
-            # Chain now exhausted; a non-rate-limit failure must arm cooldown.
+            assert agent._try_activate_fallback() is True   # pass 1, entry 0
+            assert agent._try_activate_fallback() is True   # pass 1, entry 1
+            assert agent._try_activate_fallback() is True   # pass 2, entry 0
+            assert agent._try_activate_fallback() is True   # pass 2, entry 1
+            # Both passes exhausted; a non-rate-limit failure must arm cooldown.
             assert agent._try_activate_fallback() is False
             cooldown = getattr(agent, "_rate_limited_until", 0)
         # Cooldown is exactly the short exhaustion window past the frozen clock,

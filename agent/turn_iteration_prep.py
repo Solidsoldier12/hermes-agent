@@ -524,7 +524,38 @@ def apply_retry_restarts(
 
     if _retry.restart_with_rebuilt_messages:
         restart_count += 1
-        if restart_count > max_retries:
+        # Rebuilt restarts cap on the fallback chain length so every configured
+        # provider gets tried before the turn ends. The cap reads from the live
+        # agent chain first, falling back to config.yaml's fallback_providers, and
+        # only to max_retries when no chain exists anywhere. A runaway restart
+        # loop must still be bounded so a turn cannot hold the lease indefinitely.
+        _chain_len = len(getattr(agent, "_fallback_chain", None) or [])
+        if not _chain_len:
+            # agent._fallback_chain may not be synced from config yet (e.g. TUI /
+            # cached agents where the chain is applied at turn start). Read the
+            # configured fallback_providers so the cap reflects the real chain.
+            try:
+                from hermes_cli.fallback_config import get_fallback_chain
+                from hermes_cli.config import load_config_readonly
+                _cfg_chain = get_fallback_chain(load_config_readonly() or {}) or []
+            except Exception as _cfg_err:
+                logger.warning(
+                    "Fallback restart cap: could not read fallback_providers from "
+                    "config (%s); using default cap of 50.", _cfg_err)
+                _cfg_chain = []
+            if _cfg_chain:
+                agent._fallback_chain = list(_cfg_chain)
+                agent._fallback_index = 0
+                agent._fallback_pass_count = 0
+                _chain_len = len(_cfg_chain)
+        if _chain_len:
+            _rebuild_cap = max(max_retries, _chain_len * 2)
+        else:
+            _rebuild_cap = 50  # generous default so a chain-less turn still retries
+        logger.debug(
+            "Fallback restart cap: chain_len=%s, restart_count=%s, cap=%s",
+            _chain_len, restart_count, _rebuild_cap)
+        if restart_count > _rebuild_cap:
             # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
             # iteration budget and re-issuing, or a runaway turn holds the turn lease
             # indefinitely (rebuilt restarts previously had no bound).
@@ -532,7 +563,7 @@ def apply_retry_restarts(
             logger.warning(
                 "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
                 "refunding the iteration budget indefinitely.",
-                max_retries,
+                _rebuild_cap,
             )
             return _verdict("break")
         # A stall/failure escalated to the fallback chain: re-issue against the

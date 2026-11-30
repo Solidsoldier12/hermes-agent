@@ -1283,6 +1283,10 @@ def _status_5xx(c: _Ctx) -> Verdict:
     validation = any(p in c.msg for p in _REQUEST_VALIDATION_PATTERNS) or c.code in _5XX_VALIDATION_CODES
     if validation and not _is_server_injected_param_rejection(c.msg, c.provider_slug):
         return _V_FORMAT_ERROR
+    # Antigravity-bridge "Argument list too long" (Errno 7) is a local CLI limitation,
+    # not a transient server error. Classify as format_error so it doesn't retry/fallback.
+    if c.provider_slug == "antigravity-bridge" and "argument list too long" in c.msg:
+        return _V_FORMAT_ERROR
     return _first_match(c.msg, _OVERFLOW_AS_5XX_RULES) or _V_SERVER_ERROR
 
 
