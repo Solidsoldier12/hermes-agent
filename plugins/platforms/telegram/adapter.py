@@ -4422,6 +4422,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         for prefix, handler in (
             ("gt:", self._handle_gmail_triage_callback), ("ea:", self._handle_exec_approval_callback),
             ("sc:", self._handle_slash_confirm_callback), ("cl:", self._handle_clarify_callback),
+            ("gov:", self._handle_governance_callback),
             ("update_prompt:", self._handle_update_prompt_callback)):
             if data.startswith(prefix):
                 await handler(query, data, cb)
@@ -4529,6 +4530,33 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
                 await self._send_message_with_thread_fallback(**send_kwargs)
         except Exception as exc:
             logger.error("[%s] slash-confirm callback failed: %s", self.name, exc, exc_info=True)
+
+    async def _handle_governance_callback(self, query, data: str, cb: dict[str, Any]) -> None:
+        """``gov:<keep|revert>:<ledger-id>`` — record a skills-governance decision.
+
+        Never edits the message (the report must survive any number of taps); the
+        applier cron consumes decisions.jsonl. Owner-authorized: only the owner's
+        chat can record.
+        """
+        chat_id = str(query.message.chat_id) if query.message else None
+        if not chat_id or not await self._callback_authorized(query, cb, _unauthorized()):
+            return
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            return await answer_callback(query, "Invalid button", show_alert=True)
+        _, action, entry_id = parts
+        if action not in {"keep", "revert"} or not entry_id:
+            return await answer_callback(query, "Invalid button", show_alert=True)
+        user = getattr(query.from_user, "first_name", None) or "user"
+        try:
+            from plugins.platforms.telegram.governance_controls import record_decision
+            status = record_decision(action, entry_id, source=f"telegram-button:{user}")
+        except Exception as exc:
+            logger.error("governance callback failed: %s", exc, exc_info=True)
+            return await answer_callback(query, "Could not record — retry or type it here", show_alert=True)
+        if status == "duplicate":
+            return await answer_callback(query, f"Already recorded: {action} {entry_id}")
+        await answer_callback(query, f"Recorded {action.upper()} {entry_id} — applying within ~2 min")
 
     async def _handle_clarify_callback(self, query, data: str, cb: dict[str, Any]) -> None:
         """``cl:<clarify_id>:<idx|other>`` — resolve a clarify prompt or flip to text capture."""
