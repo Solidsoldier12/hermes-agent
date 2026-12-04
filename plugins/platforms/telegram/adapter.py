@@ -4556,7 +4556,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             return await answer_callback(query, "Could not record — retry or type it here", show_alert=True)
         if status == "duplicate":
             return await answer_callback(query, f"Already recorded: {action} {entry_id}")
-        await answer_callback(query, f"Recorded {action.upper()} {entry_id} — applying within ~2 min")
+        await answer_callback(query, f"Recorded {action.upper()} — it will be applied at the next 10:00 IST governance run")
 
     async def _handle_clarify_callback(self, query, data: str, cb: dict[str, Any]) -> None:
         """``cl:<clarify_id>:<idx|other>`` — resolve a clarify prompt or flip to text capture."""
