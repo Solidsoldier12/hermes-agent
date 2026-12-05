@@ -429,7 +429,7 @@ def _plugin_provider_enters_picker(pp) -> bool:
     Every profile is admitted, hidden (pre-release) ones included: ``CANONICAL_PROVIDERS`` is also
     the typed-path registry (``provider:model`` parsing, labels), so a signed-in user must still be
     able to name one. The pickers that list rows filter with ``providers.provider_listed``."""
-    return pp.name not in _canonical_slugs
+    return pp.name not in _BUILTIN_SLUGS and pp.name not in _canonical_slugs
 
 
 def sync_plugin_provider_catalog() -> int:
