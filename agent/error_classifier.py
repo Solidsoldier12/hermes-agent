@@ -108,7 +108,9 @@ class ClassifiedError:
 # The Nous gateway's own words for "the free tier will not serve this" — a billing wall for a
 # named account, the tier refusing for an anonymous one (see ``_WELCOME_403_NAMED_PATTERNS``).
 _FREE_TIER_REFUSAL_PATTERNS = (
-    "model_not_supported_on_free_tier", "not available on the free tier", "isn't available on the free tier")
+    "model_not_supported_on_free_tier", "not available on the free tier", "isn't available on the free tier",
+    "unavailable for free",
+)
 _BILLING_PATTERNS = (
     "insufficient credits", "insufficient_quota", "insufficient balance", "credit balance",
     "credits exhausted", "credits have been exhausted", "requires available credits",
@@ -177,6 +179,10 @@ _RATE_LIMIT_PATTERNS = (
     "tokens per minute", "requests per day", "try again in", "please retry after",
     *_RESOURCE_EXHAUSTED_PATTERNS, "rate increased too quickly", "throttlingexception", "too many concurrent requests",
     "servicequotaexceededexception", "throttling",
+    # Hyphenated variants seen from upstream providers (OpenRouter, etc.)
+    "rate-limited", "rate_limited",
+    # Unorouter consent_required — user can grant consent, transient
+    "consent_required", "needs your consent",
 )
 
 # Server busy, credential fine: back off on the same key, never rotate. Z.AI/
@@ -198,6 +204,8 @@ _USAGE_LIMIT_PATTERNS = ("usage limit", "quota", "limit exceeded", "key limit ex
 _USAGE_LIMIT_TRANSIENT_SIGNALS = (
     "try again", "retry", "resets at", "reset in", "resets in", "reset after", "available in",
     "wait", "requests remaining", "periodic", "window", "per minute", "per second",
+    # xKiro free daily quota phrasing
+    "token quota", "free-model", "today's",
 )
 
 # 413 detected from message text (proxies embed the status or re-wrap
@@ -336,7 +344,7 @@ CODEX_ACCOUNT_MODEL_ENTITLEMENT_MARKER = "model is not supported when using code
 # Account gating of the model itself ("The model X is not supported for this account"); an id carries a
 # digit, separator or quote, so a feature or parameter named first is not gating.
 _ACCOUNT_GATING_TAIL_RE = re.compile(r"is not supported (?:when using|for) this account")
-_MODEL_ID = r"(?=[^\s,]{0,64}[\d\-:/.'\"`])[^\s,]{1,96}+(?<!:)"
+_MODEL_ID = r"(?=[^\s,]{0,64}[\d\-:/.'\"`])[^\s,]{1,96}(?<!:)"
 _ACCOUNT_GATED_MODEL_RE = re.compile(
     rf"(?:^|[^\w\s,]\s*)(?:(?:the|this|your|requested)\s+(?:{_MODEL_ID}\s+)?model(?:\s+{_MODEL_ID})?"
     rf"|model\s+{_MODEL_ID}|{_MODEL_ID}\s+model)\s+$")
@@ -448,11 +456,13 @@ _CONTENT_POLICY_BLOCKED_PATTERNS = (
     "prompt was flagged by our safety", "responses cannot be generated due to safety",
     "content_filter", "responsibleaipolicyviolation", "new_sensitive",
     "content exists risk", "data may contain inappropriate content", "data_inspection_failed",
+    # OpenRouter prompt injection detection — safety filter, not auth failure
+    "prompt injection patterns", "role_tag_injection",
 )
 
 # Auth patterns (non-status-code signals).
 _AUTH_PATTERNS = (
-    "invalid api key", "invalid_api_key", "gateway_auth_failed", "authentication", "unauthorized",
+    "invalid api key", "invalid_api_key", "gateway_auth_failed", "unauthorized",
     "error code: 401", "forbidden", "invalid token", "token expired", "token revoked", "access denied",
     # Codex backend rejecting an OAuth access token without a usable
     # ``chatgpt_account_id`` claim; arrives as a bare ``detail`` string.
@@ -530,6 +540,12 @@ _UPSTREAM_BLOCKED_PATTERNS = (
     "your request was blocked", "request blocked", "sorry, you have been blocked",
     "enable javascript and cookies to continue", "cdn-cgi/challenge-platform", "cf-browser-verification",
     "challenge-error-text", "__cf_chl", "cf-error-details", "attention required! | cloudflare",
+    # Upstream provider authentication/authorization failures — the gateway key is valid,
+    # but the upstream provider rejected the request. Treat as upstream blocked, not auth failure.
+    "upstream authentication failed", "upstream auth failed", "upstream provider authentication failed",
+    "upstream provider auth failed", "provider authentication failed", "provider auth failed",
+    "upstream rejected", "upstream provider rejected", "upstream denied",
+    "authentication failed upstream", "auth failed upstream",
 )
 
 
