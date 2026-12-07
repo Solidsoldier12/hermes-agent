@@ -20,6 +20,7 @@ MODEL_ENTITLEMENT_BENCH_SECONDS = 365 * 24 * 60 * 60
 # A usage-window plan limit: this model is refused until the allowance resets; every other model
 # (a Free or non-Large one) stays usable on the same credential.
 FAILURE_REASON_USAGE_WINDOW = "usage_window"
+PER_MODEL_QUOTA_PROVIDERS = frozenset({"nvidia", "openrouter", "kilocode", "gemini", "opencode-zen", "groq"})
 
 
 def pool_failure_reason(reason: Any, error_context: Optional[dict[str, Any]], billing_unverified: bool) -> str:
@@ -83,6 +84,15 @@ class CredentialPoolModelCooldownMixin:
         if not model:
             return False
         if failure_reason in ("model_entitlement", FAILURE_REASON_USAGE_WINDOW):
+            return True
+        # A 404 names a missing/retired MODEL; the key is fine. Benching the whole credential for an hour
+        # silently skipped every other model of that provider in the fallback chain.
+        if status_code == 404:
+            return True
+        # Free-tier aggregators meter per model (Gemini per-model daily cap, NVIDIA/OpenRouter/Kilo free
+        # routes): a 429 on one model says nothing about its siblings. Billing stays key-wide.
+        if (self.provider in PER_MODEL_QUOTA_PROVIDERS and status_code == 429
+                and failure_reason not in (FAILURE_REASON_BILLING, FAILURE_REASON_BILLING_UNVERIFIED)):
             return True
         return (
             self.provider == "anthropic" and status_code == 429

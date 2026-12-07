@@ -1920,7 +1920,9 @@ def _candidate_pool_exhausted(agent, fb_provider: str, fb_model: str) -> bool:
     if pool is None or not pool.has_credentials() or pool.has_available(model=fb_model):
         return False
     until = pool.next_available_at(model=fb_model)
-    return until is None or until - time.time() > RETRY_AFTER_CAP_S
+    # No recovery time (DEAD-only pool) is not proof the route is down: a stale DEAD mark from an old bad key
+    # skipped every entry of that provider for days. Try it; a real failure costs one fast 401.
+    return until is not None and until - time.time() > RETRY_AFTER_CAP_S
 
 
 def _should_skip_fallback_candidate(agent, fb: dict, fb_key: tuple, fb_provider: str, fb_model: str, unavailable: set) -> bool:

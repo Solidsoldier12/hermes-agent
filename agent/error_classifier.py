@@ -568,6 +568,9 @@ _R = FailoverReason
 
 _V_BILLING = _v(_R.billing, retryable=False, **_ROTATE_FALLBACK)
 _V_RATE_LIMIT = _v(_R.rate_limit, **_ROTATE_FALLBACK)
+# Unorouter 403 consent_required: deterministic until the owner grants the listed providers, so no retry,
+# and the key is healthy, so nothing is benched. Same "wait, move on" semantics as a rate limit.
+_V_CONSENT_PENDING = _v(_R.rate_limit, retryable=False, should_fallback=True)
 _V_AUTH_ROTATE = _v(_R.auth, retryable=False, **_ROTATE_FALLBACK)
 _V_AUTH_FALLBACK = _v(_R.auth, **_ABORT_FALLBACK)
 _V_MODEL_NOT_FOUND = _v(_R.model_not_found, **_ABORT_FALLBACK)
@@ -1226,11 +1229,14 @@ def _off_route_host(c: _Ctx) -> str:
 # retry later" — not a credential refusal (#75388). Checked before the auth
 # default so the configured retry budget applies and no credential is benched.
 _403_TRANSIENT_CODES = frozenset({"upstream_unavailable"})
+_CONSENT_PENDING_PATTERNS = ("consent_required", "needs your consent", "grant all missing providers")
 
 
 def _status_403(c: _Ctx) -> Verdict:
     if c.code in _403_TRANSIENT_CODES:
         return _V_OVERLOADED
+    if c.code == "consent_required" or any(p in c.msg for p in _CONSENT_PENDING_PATTERNS):
+        return _V_CONSENT_PENDING
     # OpenRouter 403 "key limit exceeded" and similar plan/credit exhaustion are billing.
     xai_spend = c.provider_slug == "xai-oauth" and c.code == _XAI_SPENDING_LIMIT_ERROR_CODE
     billing = xai_spend or any(p in c.msg for p in _403_404_WALL_PATTERNS)

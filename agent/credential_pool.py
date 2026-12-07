@@ -2055,6 +2055,13 @@ class CredentialPool(CredentialPoolAdminMixin, CredentialPoolModelCooldownMixin)
             if synced is not entry:
                 entry = synced
                 cleared_any = True
+            if (entry.last_status == STATUS_DEAD and entry.auth_type == AUTH_TYPE_API_KEY
+                    and (entry.source or "").startswith("env:")
+                    and now - (entry.last_status_at or 0) > EXHAUSTED_TTL_DEFAULT_SECONDS):
+                # An env API key has no refresh grant to lose: a 401 from an old/wrong key value must not
+                # bench it for good once the owner fixed the env. Retry after the normal bench.
+                entry = self._adopt(entry, persist=False, **_MARK_OK)
+                cleared_any = True
             if entry.last_status == STATUS_DEAD:
                 # Manual DEAD credentials are pruned after a 24h quiet window;
                 # singleton-seeded ones stay (audit trail, and the seeder would
