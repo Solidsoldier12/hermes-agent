@@ -525,18 +525,33 @@ _ROUTING_FILTER_DEFAULTS = (
 _NOUS_PROVIDERS = frozenset({"nous", "nous-portal", "nousresearch"})
 
 
+def _delegation_chain_inherit(routing_cfg: Any) -> bool:
+    """``delegation.inherit_fallback_chain``: let a PINNED child borrow the parent's chain.
+
+    Custom fork (2026-12-07): the owner pins a subagent model in Hermes Desktop and wants an
+    unavailable pinned model to continue on the main agent's fallback chain instead of failing
+    the task outright. Off by default, so upstream's "a pinned child fails loudly, never
+    reroutes" (``scoped_fallback_chain``) stays the default behaviour.
+    """
+    value = routing_cfg.get("inherit_fallback_chain") if isinstance(routing_cfg, dict) else None
+    return value is True or str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _resolve_child_fallback_chain(parent_agent, routing_cfg: Any, pinned: bool) -> Optional[list[dict[str, Any]]]:
     """Fallback chain for a child, owned by the same config block as its route.
 
-    Pinned children (provider, endpoint or model override) never borrow the parent chain;
-    unpinned children inherit it when ``fallback_providers`` is absent/null. An explicit ``[]``
-    disables fallback either way. Malformed entries are dropped by the canonical normalizer.
-    Same rule as a pinned cron job (``cron/scheduler.py::_job_fallback_chain``).
+    Pinned children (provider, endpoint or model override) never borrow the parent chain
+    unless the delegation block opts in with ``inherit_fallback_chain: true``; unpinned children
+    inherit it when ``fallback_providers`` is absent/null. An explicit ``[]`` disables fallback
+    either way; a declared list is the child's own chain. Malformed entries are dropped by the
+    canonical normalizer. Cron keeps the strict pinned rule (``scoped_fallback_chain``).
     """
+    declared = routing_cfg.get("fallback_providers") if isinstance(routing_cfg, dict) else None
+    inherit_pins = _delegation_chain_inherit(routing_cfg) and declared is None
     return scoped_fallback_chain(
         getattr(parent_agent, "_fallback_chain", None),
-        routing_cfg.get("fallback_providers") if isinstance(routing_cfg, dict) else None,
-        pinned=pinned, owner="delegation")
+        declared,
+        pinned=bool(pinned and not inherit_pins), owner="delegation")
 
 
 class ResolvedReasoning(NamedTuple):

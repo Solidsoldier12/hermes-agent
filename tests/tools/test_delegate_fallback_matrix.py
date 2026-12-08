@@ -242,3 +242,18 @@ def test_declared_child_chain_activates_on_primary_failure():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_inherit_fallback_chain_lets_a_pinned_child_use_the_parent_chain():
+    """Custom fork (2026-12-07): delegation.inherit_fallback_chain=true gives a PINNED child the parent chain.
+
+    The owner pins a subagent model in Hermes Desktop; when that model is temporarily unavailable the
+    child must continue on the main agent's chain instead of failing the task.
+    """
+    cfg = {"inherit_fallback_chain": True}
+    assert _resolve_child_fallback_chain(_parent(list(PARENT_CHAIN)), cfg, pinned=True) == PARENT_CHAIN
+    assert _resolve_child_fallback_chain(_parent(list(PARENT_CHAIN)), {**cfg, "fallback_providers": []},
+                                         pinned=True) is None, "an explicit [] still disables"
+    assert _resolve_child_fallback_chain(_parent(list(PARENT_CHAIN)), {**cfg, "fallback_providers": DECLARED_CHAIN},
+                                         pinned=True) == DECLARED_CHAIN, "a declared child chain still wins"
+    assert _resolve_child_fallback_chain(_parent(list(PARENT_CHAIN)), {}, pinned=True) is None, "default stays strict"

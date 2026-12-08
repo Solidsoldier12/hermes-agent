@@ -223,11 +223,20 @@ def _profile_route(home: Path) -> TaskRoute:
 
 def _with_inherited_fallback(route: dict[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
     """A route without a fallback chain of its own takes ``delegation.fallback_providers`` (an explicit ``[]`` on the
-    route still disables fallback). A profile route keeps its profile's own chain."""
-    if route.get("profile") or route.get("fallback_providers") is not None:
+    route still disables fallback). A profile route keeps its profile's own chain.
+
+    ``delegation.inherit_fallback_chain`` rides along too: the fallback resolver reads the policy from the route dict,
+    so a synthetic route that dropped the flag would silently pin the child with no chain (custom fork, 2026-12-07).
+    """
+    if route.get("profile"):
         return route
+    out = route
     inherited = config.get("fallback_providers")
-    return route if inherited is None else {**route, "fallback_providers": inherited}
+    if route.get("fallback_providers") is None and inherited is not None:
+        out = {**out, "fallback_providers": inherited}
+    if "inherit_fallback_chain" not in out and "inherit_fallback_chain" in config:
+        out = {**out, "inherit_fallback_chain": config.get("inherit_fallback_chain")}
+    return out
 
 
 def _resolve_route(route: dict[str, Any], parent_agent: Any, backend: str) -> TaskRoute:
