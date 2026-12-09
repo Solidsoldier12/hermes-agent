@@ -57,12 +57,15 @@ def test_back_to_back_restart_refunds_are_bounded(flag):
     """Re-arming the flag every iteration breaks after ``max_retries`` refunds instead of
     refunding forever (the turn ends, so the session turn lease is released)."""
     agent = _agent()
+    # Custom fork: rebuilt-message restarts cap on the fallback chain (max(max_retries, 2 x chain));
+    # with no chain anywhere (this hermetic home) the cap is 50 — still bounded, just later.
+    cap = 50 if flag == "restart_with_rebuilt_messages" else MAX_RETRIES
     restart_count, verdicts = 0, []
-    while len(verdicts) < MAX_RETRIES + 5 and (not verdicts or verdicts[-1].action != "break"):
+    while len(verdicts) < cap + 5 and (not verdicts or verdicts[-1].action != "break"):
         verdicts.append(_apply(agent, flag, restart_count))
         restart_count = verdicts[-1].restart_count
-    assert [v.action for v in verdicts] == ["continue"] * MAX_RETRIES + ["break"]
-    assert agent.iteration_budget.refunds == MAX_RETRIES
+    assert [v.action for v in verdicts] == ["continue"] * cap + ["break"]
+    assert agent.iteration_budget.refunds == cap
     assert verdicts[-1]._turn_exit_reason.endswith("restart_limit_exceeded")
     # The correction that tripped the redirect cap is handed back as the next user turn.
     assert agent.steered == (["last correction"] if flag == "restart_with_redirected_messages" else [])

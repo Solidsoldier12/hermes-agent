@@ -16,9 +16,9 @@
   <a href="README.es.md"><img src="https://img.shields.io/badge/Lang-Español-orange?style=for-the-badge" alt="Español"></a>
 </p>
 
-## Vansh's custom fork notes (`vansh-custom-changes`)
+## Vansh's custom fork notes (`vansh-custom-changes-v1.0.0`)
 
-This branch is intentionally pinned to the older upstream commit `3b42157858` and is **not** rebased or refreshed from `origin`. Everything custom lives in the single commit below these notes; none of these changes are in upstream `main`.
+This branch is upstream stable **v1.0.0** (`2e0157dd93`, "The Olympus Release") merged into `vansh-custom-changes` (`157005b091`, which sits on v0.23.1 `3b42157858`). `vansh-custom-changes` is kept unchanged as the rollback branch. Every row below is custom behaviour that is not in upstream.
 
 | Area | What changed | Why |
 |------|--------------|-----|
@@ -30,6 +30,14 @@ This branch is intentionally pinned to the older upstream commit `3b42157858` an
 | KiloCode provider | Explicit `base_url_override = https://api.kilo.ai/api/gateway`. | Keeps that fallback provider working without depending on a drifting env/base-URL default. |
 | Shared skill library | `tools/skill_usage.py` recognises a `skills.create_dir` that is also in `skills.external_dirs`; curator archive/restore now moves such skills into that shared library's `.archive` and restores them back there. | In the multi-profile setup shared skills were treated as read-only and dashboard Archive failed; this keeps archiving shared across profiles. |
 | Safety tests | Added `tests/agent/test_fallback_updater_safety.py`; updated the fallback exhaustion test for two passes. | Guards `hermes-fallback-fix`: no `git reset --hard`, custom commits and uncommitted work preserved, flock + git/Hermes update lock checks, isolated worktree imports. |
+| Free-tier classification | "unavailable for free" is a free-tier refusal; "rate-limited", unorouter "needs your consent" and xKiro "today's free-model token quota" read as transient limits; upstream-provider auth failures are `upstream_blocked`, and the bare "authentication" auth pattern is dropped. (The fork's OpenRouter prompt-injection → content-policy rule was retired in the v1.0.0 merge: upstream's `guardrail_blocked` verdict handles it with the same fallback flags.) | Keeps the free-tier fallback walk moving instead of benching healthy gateway keys. |
+| Consent 403 | Unorouter `403 consent_required` → `_V_CONSENT_PENDING` (rate-limit semantics: no retry, no key bench or rotation, immediate fallback), checked first in `_status_403`. | The key is healthy; the 403 lifts once the owner grants consent. |
+| Per-model benching | A 404 (retired/missing model) and a 429 on `nvidia/openrouter/kilocode/gemini/opencode-zen/groq` bench only that model (`PER_MODEL_QUOTA_PROVIDERS`); billing stays key-wide. DEAD-only pools are no longer skipped forever; DEAD env-seeded keys retry after the normal 1 h bench. | One model's quota no longer takes out every sibling model on the same key. |
+| Telegram governance buttons | `gov:<keep|revert>:<id>` callbacks record skills-governance decisions (`plugins/platforms/telegram/governance_controls.py`). | The daily skills-governance report is actionable from Telegram. |
+| Model picker | Plugin model providers whose slug is a built-in stay out of the picker (`_BUILTIN_SLUGS` guard). | Claude DirectSDK picker duplicate. |
+| Delegation | `delegation.inherit_fallback_chain: true` lets a subagent pinned to a model fall back on the parent's chain. | A temporarily unavailable pinned model no longer fails the delegated task. |
+
+**v1.0.0 merge (2026-12-09).** 7 conflicts, resolved by hand: upstream rewrote `_status_403`, so the consent check was ported into the new function (one definition, consent first); the WAF/upstream-auth patterns are the union of both sides; the Telegram callback table gained a `needs_card` column (`gov:` added as `True`); upstream deleted `cli_config_load._cli_config_defaults()`, so the 0.80 compression default moved into `_CLI_DEFAULTS`; `api_max_retries` stays 2 next to upstream's new `codex_request_compression`. Gemini is now the official `google` catalog plugin, installed by the update tail. **Do not run plain `hermes update` on this branch**: on an official-origin checkout it targets the stable tag and detaches HEAD onto pristine upstream. The live install sets `updates.auto_switch_parked_branch: false` and the `main` update channel so it refuses instead.
 
 History: this work originally landed on `fallback-fix` as "fallback walk — 2nd pass, >5min cooldown skip, retries=2", "Loop/stuck session fixes", and "remove Onomeo-specific handling". Onomeo-specific quota/attribution code was later dropped because that provider is no longer configured; the final consolidated state is the commit below.
 
@@ -256,5 +264,7 @@ for activation, daily use, dependency changes, and leaving the environment.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+**Forks & third-party credentials:** Open-source forks and redistributions of Hermes Agent need their own Google Cloud OAuth client and must not reuse Nous Research's Client ID. A fork's own client will not get Connect with Gemini access unless Google approves it.
 
 Built by [Nous Research](https://nousresearch.com).
