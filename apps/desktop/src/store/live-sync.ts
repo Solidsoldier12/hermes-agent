@@ -551,6 +551,23 @@ export function createSessionsChangeBatch(): MergedSessionsChangeBatch {
   return { byOwner: new Map(), unscoped: false, unscopedConnections: new Set() }
 }
 
+/** True when every pending change is a cheap per-session delta: scoped, attributed to concrete ids,
+ *  and no owner needs a full list reload. Such a batch costs one small GET per changed row, so it can
+ *  flush much sooner than a full refresh (which reloads whole lists and stays on the long throttle). */
+export function isDeltaOnlySessionsBatch(batch: MergedSessionsChangeBatch): boolean {
+  if (batch.unscoped || batch.unscopedConnections.size > 0 || batch.byOwner.size === 0) {
+    return false
+  }
+
+  for (const entry of batch.byOwner.values()) {
+    if (entry.fullRefresh) {
+      return false
+    }
+  }
+
+  return true
+}
+
 /** Fold one `sessions.changed` notice into a coalesced batch so nothing is lost across
  *  trailing-edge throttles or typing deferrals. */
 export function mergeSessionsChangeBatch(batch: MergedSessionsChangeBatch, notice: SessionsChangeNotice): void {

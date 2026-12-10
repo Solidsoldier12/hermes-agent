@@ -6,6 +6,7 @@ import { $sidebarShowArchived } from '@/store/layout'
 import {
   $sessionsChangeTick,
   createSessionsChangeBatch,
+  isDeltaOnlySessionsBatch,
   type MergedSessionsChangeBatch,
   mergeSessionsChangeBatch,
   type SessionsChangeNotice,
@@ -30,6 +31,11 @@ import { loadArchivedSessions } from '@/store/sidebar-archive'
 // full list refresh is heavier than the active_list snapshot. Trailing-edge
 // scheduled, so the burst's last write always lands.
 const SESSIONS_LIST_TICK_GAP_MS = 10_000
+
+// A batch made only of per-session deltas (a chat marked read/unread, renamed, pinned, a reply landing)
+// costs a handful of small GETs, not a list reload, so it flushes on a short gap. The 10 s gap above
+// stays for batches that need a full refresh (bulk changes, store swaps, compression rotations).
+const SESSIONS_DELTA_TICK_GAP_MS = 1_200
 
 interface ResolvedSessionOwner {
   ownerRoute?: SessionOwnerRoute
@@ -269,6 +275,24 @@ export function useScopedSessionsChangeSync(params: ScopedSessionsChangeSyncPara
       }
     }
 
+    // The gap is chosen from what is pending NOW, and re-checked when the trailing timer fires: a
+    // timer armed for a delta-only batch must not run a full refresh early if one was merged in since.
+    const flushWhenDue = () => {
+      const gap = isDeltaOnlySessionsBatch(pendingBatch) ? SESSIONS_DELTA_TICK_GAP_MS : SESSIONS_LIST_TICK_GAP_MS
+      const since = Date.now() - lastRunAt
+
+      if (since >= gap) {
+        runWhenKeyboardQuiet()
+      } else if (typingDeferTimer === null && timer === null) {
+        // Within the gap a pass is already scheduled — trailing timer or a
+        // typing deferral. Arming another one here would stack extra passes.
+        timer = window.setTimeout(() => {
+          timer = null
+          flushWhenDue()
+        }, gap - since)
+      }
+    }
+
     const unsubscribe = $sessionsChangeTick.listen(tick => {
       const notice = sessionsChangeNoticeForTick(tick)
       const ctx = ctxRef.current
@@ -278,18 +302,7 @@ export function useScopedSessionsChangeSync(params: ScopedSessionsChangeSyncPara
       }
 
       mergeSessionsChangeBatch(pendingBatch, notice)
-      const since = Date.now() - lastRunAt
-
-      if (since >= SESSIONS_LIST_TICK_GAP_MS) {
-        runWhenKeyboardQuiet()
-      } else if (typingDeferTimer === null && timer === null) {
-        // Within the gap a pass is already scheduled — trailing timer or a
-        // typing deferral. Arming another one here would stack extra passes.
-        timer = window.setTimeout(() => {
-          timer = null
-          runWhenKeyboardQuiet()
-        }, SESSIONS_LIST_TICK_GAP_MS - since)
-      }
+      flushWhenDue()
     })
 
     return () => {

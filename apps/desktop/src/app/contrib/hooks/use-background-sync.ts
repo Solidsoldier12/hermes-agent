@@ -857,6 +857,10 @@ const TYPING_BURST_QUIET_MS = 1_500
 // socket the window just regained.
 export const TRANSCRIPT_RETURN_REFRESH_MIN_GAP_MS = 5_000
 
+/** Minimum spacing between sidebar-list pulls triggered by a window returning to view (focus and
+ *  visibilitychange often fire together). Exported for tests. */
+export const SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS = 5_000
+
 interface LiveSessionStatusItem {
   id?: string
   last_active?: number
@@ -1448,6 +1452,47 @@ export function useBackgroundSync({
     requestActiveTranscriptRefresh,
     updateSessionState
   ])
+
+  // Wake/return backstop for the SIDEBAR LIST. The transcript backstop above covers the open chat,
+  // but the list (read/unread dots, titles, pins) only moved on a socket (re)connect or on a
+  // sessions.changed push. A tab that was hidden or asleep throttles its timers and can hold a socket
+  // that stays "open" while pushes were missed, so a chat marked read/unread elsewhere stayed wrong
+  // until a manual reload. Re-pull both list slices when the window is viewed again; the refresh is
+  // signature-gated, so an unchanged list keeps its array identity and costs no re-render.
+  useEffect(() => {
+    if (gatewayState !== 'open') {
+      return
+    }
+
+    // The effect above already refreshed on this connect; only a LATER return needs a pull.
+    let lastRefreshAt = Date.now()
+
+    const refreshListsOnReturn = (event?: Event) => {
+      const viewed = event?.type === 'visibilitychange' ? document.visibilityState === 'visible' : document.hasFocus()
+
+      if (!viewed) {
+        return
+      }
+
+      const now = Date.now()
+
+      if (now - lastRefreshAt < SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS) {
+        return
+      }
+
+      lastRefreshAt = now
+      void refreshSessions()
+      void refreshMessagingSessions()
+    }
+
+    document.addEventListener('visibilitychange', refreshListsOnReturn)
+    window.addEventListener('focus', refreshListsOnReturn)
+
+    return () => {
+      document.removeEventListener('visibilitychange', refreshListsOnReturn)
+      window.removeEventListener('focus', refreshListsOnReturn)
+    }
+  }, [gatewayState, refreshMessagingSessions, refreshSessions])
 
   // A reconnect loses renderer-only working/attention atoms while the backend
   // keeps the actual turns alive. Re-seed from the gateway's in-memory session

@@ -44,6 +44,7 @@ import {
   rehydrateLiveSessionStatuses,
   resetTypingActivityTracking,
   resolveActiveTranscriptSession,
+  SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS,
   TRANSCRIPT_RETURN_REFRESH_MIN_GAP_MS,
   useBackgroundSync
 } from './use-background-sync'
@@ -123,13 +124,17 @@ function useSyncHarness({
   activeSessionId,
   activeStoredSessionId,
   gatewayState = 'open',
-  refreshActiveTranscript
+  refreshActiveTranscript,
+  refreshMessagingSessions = vi.fn(),
+  refreshSessions = vi.fn()
 }: {
   activeIsMessaging?: boolean
   activeSessionId: string | null
   activeStoredSessionId: string | null
   gatewayState?: string
   refreshActiveTranscript: () => Promise<void>
+  refreshMessagingSessions?: () => Promise<unknown> | unknown
+  refreshSessions?: () => Promise<unknown> | unknown
 }) {
   const updateSessionState: Parameters<typeof useBackgroundSync>[0]['updateSessionState'] = vi.fn(
     (sessionId, updater) => {
@@ -151,8 +156,8 @@ function useSyncHarness({
     refreshCronJobs: vi.fn(),
     refreshCurrentModel: vi.fn(),
     refreshHermesConfig: vi.fn(),
-    refreshMessagingSessions: vi.fn(),
-    refreshSessions: vi.fn(),
+    refreshMessagingSessions,
+    refreshSessions,
     updateSessionState,
     requestGateway: vi.fn(async () => ({ sessions: [] })) as never
   })
@@ -163,6 +168,8 @@ type SyncOptions = {
   activeSessionId?: null | string
   activeStoredSessionId?: null | string
   gatewayState?: string
+  refreshMessagingSessions?: () => Promise<unknown> | unknown
+  refreshSessions?: () => Promise<unknown> | unknown
 }
 
 function renderSync(refreshActiveTranscript: () => Promise<void>, options: SyncOptions = {}) {
@@ -870,6 +877,112 @@ describe('active transcript refresh', () => {
       window.dispatchEvent(new Event('focus'))
     })
     expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  describe('sidebar list return backstop', () => {
+    // A tab that was hidden/asleep can hold a socket that stays "open" while pushes were missed, so the
+    // list (read/unread dots) must be re-pulled when the window is viewed again, not only the transcript.
+    const mountWithSpies = (options: SyncOptions = {}) => {
+      vi.useFakeTimers()
+      $changeEventsAvailable.set(true)
+      const refreshSessions = vi.fn(async () => undefined)
+      const refreshMessagingSessions = vi.fn(async () => undefined)
+
+      renderSync(
+        vi.fn(async () => undefined),
+        { ...options, refreshMessagingSessions, refreshSessions }
+      )
+      refreshSessions.mockClear() // drop the connect-time pull; these tests are about returns
+      refreshMessagingSessions.mockClear()
+
+      return { refreshMessagingSessions, refreshSessions }
+    }
+
+    it('re-pulls both session lists when the window is viewed again', () => {
+      const { refreshMessagingSessions, refreshSessions } = mountWithSpies()
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      expect(refreshSessions).toHaveBeenCalledTimes(1)
+      expect(refreshMessagingSessions).toHaveBeenCalledTimes(1)
+    })
+
+    it('also re-pulls on window focus', () => {
+      const { refreshSessions } = mountWithSpies()
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        window.dispatchEvent(new Event('focus'))
+      })
+
+      expect(refreshSessions).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not re-pull a list that was just refreshed on connect (focus bursts add no read)', () => {
+      const { refreshSessions } = mountWithSpies()
+
+      act(() => {
+        window.dispatchEvent(new Event('focus'))
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      expect(refreshSessions).not.toHaveBeenCalled()
+    })
+
+    it('throttles repeated returns inside the minimum gap', () => {
+      const { refreshSessions } = mountWithSpies()
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        window.dispatchEvent(new Event('focus'))
+        window.dispatchEvent(new Event('focus'))
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(refreshSessions).toHaveBeenCalledTimes(1)
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(refreshSessions).toHaveBeenCalledTimes(2)
+    })
+
+    it('does nothing for a visibilitychange to hidden', () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      const { refreshSessions } = mountWithSpies()
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      expect(refreshSessions).not.toHaveBeenCalled()
+    })
+
+    it('does nothing while the gateway is closed', () => {
+      const { refreshSessions } = mountWithSpies({ gatewayState: 'closed' })
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        window.dispatchEvent(new Event('focus'))
+      })
+
+      expect(refreshSessions).not.toHaveBeenCalled()
+    })
+
+    it('still refreshes the lists when a messaging chat is open (the transcript backstop skips those)', () => {
+      const { refreshSessions } = mountWithSpies({ activeIsMessaging: true })
+
+      act(() => {
+        vi.advanceTimersByTime(SESSION_LIST_RETURN_REFRESH_MIN_GAP_MS + 1)
+        window.dispatchEvent(new Event('focus'))
+      })
+
+      expect(refreshSessions).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('does not refresh on return while the gateway is closed (#125532)', () => {

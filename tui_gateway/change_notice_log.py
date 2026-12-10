@@ -14,7 +14,6 @@ profile- and chat-scoped without adding DB writes or schema migrations:
 
 from __future__ import annotations
 
-import hashlib
 import sqlite3
 import threading
 from contextlib import closing
@@ -26,7 +25,12 @@ from hermes_cli.sqlite_safe_read import UntrackableConnectionError, connect_trac
 from persistence.housekeeping.maintenance import SESSION_PROJECTION_FIELDS
 from sqlite_support import read_only_db_uri
 
-MAX_TRACKED_ROWS = 10_000
+# Largest sessions table whose rows are fingerprinted individually. Above it every broadcast degrades to
+# ``full_refresh=True`` (the client reloads whole lists on a 10 s trailing throttle). 10,000 was far below
+# real long-lived stores (this install's default profile holds ~29k sessions), which made *every* change a
+# full refresh. A scan costs ~5 ms per 1,000 rows and only runs when the session projection actually moved
+# (at most once per broadcast floor), so the cap is generous.
+MAX_TRACKED_ROWS = 150_000
 MAX_DELTA_SESSION_IDS = 64
 
 _PLACEMENT_FIELDS = frozenset({
@@ -60,9 +64,11 @@ class ProfileSessionSig:
 
 
 def _digest_tuple(values: tuple[Any, ...]) -> bytes:
-    h = hashlib.blake2b(digest_size=12)
-    h.update(repr(values).encode("utf-8", "backslashreplace"))
-    return h.digest()
+    """Process-local row digest. Fingerprints are only ever compared with ones taken by this same
+    process (the watcher's last-broadcast snapshot vs the next scan), so Python's salted 64-bit tuple
+    hash is enough, and ~5x cheaper than hashing ``repr(row)`` with blake2b: that mattered once the
+    scan covers a 29k-row store on the shared watcher thread (it holds the GIL while it hashes)."""
+    return hash(values).to_bytes(8, "little", signed=True)
 
 
 def read_session_fingerprints(
